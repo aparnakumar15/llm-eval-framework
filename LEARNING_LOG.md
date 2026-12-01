@@ -22,3 +22,17 @@
 
 \- Tomorrow: add PDFs and build a basic RAG app.
 
+
+
+\## Day 2 - 01-12-2026
+
+
+
+\- What I learned: why config is a frozen dataclass (typos caught early, validation in one place, settings can't change mid-run). The RAG and judge models are different on purpose to reduce self-enhancement bias.
+
+\- What I built: Module 1 with the agent (config.yaml, src/config.py, 5 passing tests). Changed chunk\_overlap from 100 to 50 myself and confirmed the tests still pass.
+
+\- What broke and how I fixed it: Antigravity showed "model unavailable, retrying" so I waited. I also kept my PDFs out of GitHub with data/\*.pdf in .gitignore.
+
+\- Tomorrow: Module 2, the Groq client with caching and retries.
+
