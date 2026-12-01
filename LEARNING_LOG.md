@@ -36,3 +36,17 @@
 
 \- Tomorrow: Module 2, the Groq client with caching and retries.
 
+
+
+\## Day 3 - 01-12-2026
+
+
+
+\- What I learned: why the cache key includes model, messages, temperature, and max\_tokens; why retries use exponential backoff with jitter and respect the Retry-After header; why the SDK's own retries are turned off so one wrapper controls them.
+
+\- What I built: Module 2 (llm\_client.py) with the agent: disk cache, 429 retries, 8 mocked tests. Then I added cache\_hits and cache\_misses counters myself, plus two test assertions.
+
+\- What broke and how I fixed it: I put self.cache\_hits += 1 inside the parameter list of def chat(), which caused a SyntaxError on line 170. I read the error, found the line, and moved it above the cached return. Now 13 tests pass.
+
+\- Tomorrow: Module 3, reading the PDFs and storing chunks in ChromaDB.
+

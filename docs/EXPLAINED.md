@@ -1,4 +1,4 @@
-# LLM Evaluation Framework — Explained
+ # LLM Evaluation Framework — Explained
 
 This document explains every module in the framework so you can walk through the architecture, design trade-offs, and interview questions with confidence.
 
@@ -39,3 +39,54 @@ This document explains every module in the framework so you can walk through the
 
 5. **Q: What happens if someone sets `chunk_overlap` greater than or equal to `chunk_size`?**
    **A:** In sliding-window text chunking, step size is `chunk_size - chunk_overlap`. If `chunk_overlap >= chunk_size`, the window either never advances (infinite loop) or moves backward. Validating `chunk_overlap < chunk_size` in `src/config.py` catches that bug immediately at startup.
+
+## Module 2: Resilient LLM Client (`src/llm_client.py`)
+
+### What It Does
+- **`GroqLLMClient`**: A single wrapper around the Groq Python SDK used by both the RAG generator and the LLM-as-a-judge metrics.
+- **Normalized `LLMResponse`**: Every call returns the generated `text`, `model`, token counts (`prompt_tokens`, `completion_tokens`, `total_tokens`), `latency_seconds`, and a `cached` boolean.
+- **Deterministic Disk Cache (`cache/`)**: Hashes `(model, messages, temperature, max_tokens)` with SHA-256 (`sort_keys=True`) and stores each response as `cache/<hash>.json`. Repeated calls with identical inputs read from disk at zero token cost unless `use_cache=False` is passed.
+- **Rate-Limit & Transient Error Retries**: Catches `groq.RateLimitError` (HTTP `429`), connection/timeout errors, and `5xx` server errors. If the HTTP response includes a `Retry-After` header (either seconds or an HTTP-date), it waits for that exact duration; otherwise, it falls back to exponential backoff with random jitter capped at `retry.max_backoff_seconds`. Client errors like `400 BadRequest` or `401 AuthenticationError` fail immediately without wasting retries.
+
+### Why This Design
+1. **Single choke point for all LLM calls**: Instead of scattering `client.chat.completions.create(...)` across `rag.py` and every metric, routing every call through `GroqLLMClient` means caching, rate-limit protection, and token/latency tracking work everywhere automatically.
+2. **All 4 inputs in the cache key (`model`, `messages`, `temperature`, `max_tokens`)**: Changing *any* of these can change the output or truncation behavior. Including all four prevents stale cache hits when you swap `rag_model` vs. `judge_model` or tweak `max_tokens`.
+3. **Disabling SDK-level `max_retries=0`**: The Groq SDK has its own internal retry logic (`max_retries=2` by default). Setting `max_retries=0` on the underlying SDK client avoids nested retry multiplication and ensures our wrapper strictly honors `Retry-After` headers and `config.yaml` retry bounds.
+4. **Dependency injection for testing (`client`, `sleep_fn`, `jitter_fn`)**: Passing a mock Groq client and a fake `sleep_fn` lets unit tests verify `429` retry delays and disk cache hits in milliseconds without spending free-tier quota.
+
+### Key Concepts
+- **SHA-256 Content-Addressed Caching**: Mapping a canonical JSON representation of request parameters (`sort_keys=True`) to a fixed-length hash filename.
+- **`Retry-After` Header**: A standard HTTP response header returned on `429 Too Many Requests` telling the client how many seconds (or until what timestamp) to wait before retrying.
+- **Exponential Backoff + Jitter**: Waiting `initial * 2^attempt + random_jitter` so concurrent callers don't wake up at the exact same millisecond and trigger another wave of `429` errors (the *thundering herd* problem).
+- **Retryable vs. Non-Retryable Errors**: Transient failures (`429`, `500`, `503`, timeouts) are worth retrying; deterministic client errors (`400`, `401`, `404`) will fail identically on retry and should abort immediately.
+
+### 5 Likely Interview Questions & Answers
+
+1. **Q: Why include `temperature` and `max_tokens` in the LLM cache key instead of hashing just `model` and `messages`?**
+   **A:** A higher `temperature` changes sampling behavior, and a smaller `max_tokens` can truncate the completion. If you changed `max_tokens` from `100` to `1024` to fix a cut-off answer and didn't include `max_tokens` in the cache key, the cache would keep returning the old truncated answer.
+
+2. **Q: Why add random jitter to exponential backoff when handling HTTP `429` errors?**
+   **A:** Without jitter, if multiple requests hit a rate limit together, they all sleep for the exact same `1s`, `2s`, `4s` intervals and retry in lockstepâ€”causing a "thundering herd" that keeps tripping the rate limiter. Small random jitter spreads retries out smoothly.
+
+3. **Q: Why check for the `Retry-After` header before falling back to exponential backoff?**
+   **A:** On free tiers (like Groq's tokens-per-minute limits), the server often knows the exact reset window and sends it in `Retry-After`. Honoring `Retry-After` avoids waking up too early (wasting an attempt on another `429`) or sleeping unnecessarily long.
+
+4. **Q: How do you test retry and rate-limit logic without burning API quota or waiting 30 seconds in CI?**
+   **A:** Use dependency injection: pass a mock SDK object whose `.create()` raises `groq.RateLimitError` with synthetic `httpx.Response` headers, and pass a fake `sleep_fn` that records requested delays in a list instead of actually sleeping.
+
+5. **Q: What happens if a cached JSON file gets corrupted on disk?**
+   **A:** `_read_cache()` catches `json.JSONDecodeError` and missing required fields, treats the corrupted file as a cache miss, executes a fresh request, and overwrites the file with valid JSON.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
